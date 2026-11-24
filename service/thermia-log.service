@@ -1,0 +1,15 @@
+[Unit]
+Description=thermia-log: the Thermia's values every 30s, to MQTT (thermia/values) and /var/log/thermia/thermia-YYYYMMDD.csv
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/thermia-log
+ExecStart=/usr/local/bin/thermia-log
+Restart=always
+RestartSec=30
+SyslogIdentifier=thermia-log
+
+[Install]
+WantedBy=multi-user.target

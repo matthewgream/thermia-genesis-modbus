@@ -5,7 +5,7 @@ LDFLAGS = -lmodbus
 THERMIA_ADDRESS=192.168.0.106
 THERMIA_TYPE=mega
 
-all: thermia thermia-status thermia-caleon
+all: thermia thermia-status thermia-caleon thermia-log
 
 thermia: common_thermia.c common_thermia.h common_thermia_registers.h
 	$(CC) $(CFLAGS) -DTEST -o thermia common_thermia.c $(LDFLAGS)
@@ -22,6 +22,17 @@ install-caleon: thermia-caleon
 	install -m 755 thermia-caleon /usr/local/bin/
 	install -m 644 service/thermia-caleon.service /etc/systemd/system/
 	[ -f /etc/default/thermia-caleon ] || install -m 644 service/thermia-caleon.default /etc/default/thermia-caleon
+	systemctl daemon-reload
+
+# the Thermia's values every 30s, to MQTT (thermia/values: for the archiver) and a CSV a day (/var/log/thermia): libmodbus-dev, libmosquitto-dev
+thermia-log: thermia-log.c common_thermia.c common_thermia.h common_thermia_registers.h
+	$(CC) $(CFLAGS) -o thermia-log thermia-log.c common_thermia.c $(LDFLAGS) -lmosquitto
+
+# then: systemctl enable --now thermia-log (settings: /etc/default/thermia-log, installed once, kept after)
+install-log: thermia-log
+	install -m 755 thermia-log /usr/local/bin/
+	install -m 644 service/thermia-log.service /etc/systemd/system/
+	[ -f /etc/default/thermia-log ] || install -m 644 service/thermia-log.default /etc/default/thermia-log
 	systemctl daemon-reload
 
 test: thermia

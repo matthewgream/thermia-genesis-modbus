@@ -1,0 +1,15 @@
+# thermia-log: the Thermia's values, a CSV file a day and to MQTT - see the head of thermia-log.c
+# The values here are the defaults; uncomment to change. Then: systemctl restart thermia-log
+
+#THERMIA_ADDRESS=192.168.0.106
+#THERMIA_MODEL=mega
+# seconds between lines, on the clock (30: at :00 and :30)
+#INTERVAL=30
+# the CSV files; DIRECTORY=none: published only
+#DIRECTORY=/var/log/thermia
+# each line published too (not retained), for the archiver; BROKER=none: the files only
+#BROKER=localhost
+#BROKER_PORT=1883
+#TOPIC=thermia/values
+# register names (common_thermia_registers.txt), separated by spaces or commas: in place of the list in thermia-log.c
+#REGISTERS=
