@@ -8,7 +8,8 @@
 // clock: 30 = at :00 and :30): the local time, the unix time, then each register's value - scaled (°C, %, bar), bits 0/1, empty where a
 // read failed. An absent sensor reads 200.0. The hours counters are two registers each: hours = Msb * 65536 + Lsb. Should the day's file
 // have a different header (REGISTERS changed), the lines go to thermia-YYYYMMDD-HHMMSS.csv instead.
-// Each line is published too, for the archiver: <TOPIC> (not retained), {"ts":<unix time>,"<register>":<value or null>,...}.
+// Each line is published too, for the archiver and the house console: <TOPIC>, retained (a subscriber has the latest at once),
+// {"ts":<unix time>,"<register>":<value or null>,...}.
 //
 // Settings by environment (systemd: /etc/default/thermia-log), the defaults:
 //   THERMIA_ADDRESS=192.168.0.106 THERMIA_MODEL=mega INTERVAL=30 DIRECTORY=/var/log/thermia (DIRECTORY=none: published only)
@@ -330,7 +331,7 @@ static void mqtt_start(void) {
 
 static void mqtt_publish(const char *json) {
     if (g_mosq != NULL)
-        mosquitto_publish(g_mosq, NULL, g_cfg.topic, (int)strlen(json), json, 0, false); // not connected: dropped
+        mosquitto_publish(g_mosq, NULL, g_cfg.topic, (int)strlen(json), json, 0, true); // not connected: dropped
 }
 
 static void mqtt_stop(void) {
