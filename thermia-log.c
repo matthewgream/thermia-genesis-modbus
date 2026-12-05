@@ -9,7 +9,9 @@
 // read failed. An absent sensor reads 200.0. The hours counters are two registers each: hours = Msb * 65536 + Lsb. Should the day's file
 // have a different header (REGISTERS changed), the lines go to thermia-YYYYMMDD-HHMMSS.csv instead.
 // Each line is published too, for the archiver and the house console: <TOPIC>, retained (a subscriber has the latest at once),
-// {"ts":<unix time>,"<register>":<value or null>,...}.
+// {"ts":<unix time>,"<register>":<value or null>,...,"alarms":["<description>",...],"alarmClasses":"C"}: with the alarms on (every
+// alarm register the model has, as thermia-status reads them: the classes by letter, the rest by description, less a trailing
+// " alarm"); null where they couldn't be read. The alarms are in the message only, not the CSV.
 //
 // Settings by environment (systemd: /etc/default/thermia-log), the defaults:
 //   THERMIA_ADDRESS=192.168.0.106 THERMIA_MODEL=mega INTERVAL=30 DIRECTORY=/var/log/thermia (DIRECTORY=none: published only)
@@ -42,6 +44,14 @@ static const char *const DEFAULT_REGISTERS[] = {
     // what it's running (3 hot water, 4 heating, 6 pool, 7 legionella, 99 none, ...: see thermia-status) and where the heat goes
     "valueHeatpumpCurrentlyRunningFirstPrioritisedDemand",
     "valueHeatpumpCurrentlyRunningSecondPrioritisedDemand",
+    "valueHeatpumpCurrentlyRunningThirdPrioritisedDemand",
+    "valueHeatpumpQueuedDemandFirstPriority", // what waits behind it
+    "valueHeatpumpQueuedDemandSecondPriority",
+    "valueHeatpumpQueuedDemandThirdPriority",
+    "valueHeatpumpQueuedDemandFourthPriority",
+    "valueHeatpumpQueuedDemandFifthPriority",
+    "setHeatpumpOperationalMode", // 1 off, 2 standby, 3 on/auto
+    "valueHeatpumpComfortMode",   // smart grid: 4 normal
     "statusPoolDirectionalValvePosition",
     "statusHeatingSystemCirculationPumpControl",
     // temperatures
@@ -59,6 +69,11 @@ static const char *const DEFAULT_REGISTERS[] = {
     "valuePoolReturnLineTemperature", // not a temperature here: the pool's request (see thermia-status)
     // the compressor, the pumps, the additional heater
     "statusHeatpumpCompressorControl",
+    "statusHeatpumpOkToStart",
+    "statusHeatpumpStopping",
+    "valueHeatpumpCompressorTemporarilyBlocked",
+    "statusHeatpumpCompressorUnableToSpeedUp",
+    "valueHeatpumpCompressorAvailableGears",
     "valueHeatpumpCompressorCurrentGear",
     "valueHeatpumpCompressorSpeedRpm",
     "valueHeatpumpCompressorSpeedPercent",
@@ -66,6 +81,7 @@ static const char *const DEFAULT_REGISTERS[] = {
     "valueHeatpumpCondenserCirculationPumpSpeed",
     "statusHeatpumpBrinePumpOnOff",
     "valueHeatpumpBrineCirculationPumpSpeed",
+    "enableHeatpumpExternalAdditionalHeater",
     "statusHeatpumpExternalAdditionalHeaterActive",
     "valueHeatpumpExternalAdditionalHeaterCurrentDemand",
     // the refrigerant circuit
@@ -75,6 +91,20 @@ static const char *const DEFAULT_REGISTERS[] = {
     "valueHeatpumpSubCoolingTemperature",
     "valueHeatpumpSuctionGasTemperature",
     "valueHeatpumpLiquidLineTemperature",
+    // the services: enabled, and their set points (as thermia-status shows them)
+    "enableHeatpumpHeat",
+    "statusHeatingSeasonWinterActive",
+    "valueHeatingRoomTemperatureSensor",
+    "enableHeatpumpTapWater",
+    "valueTapwaterWeightedTemperature",
+    "setTapwaterStartTemperature",
+    "setTapwaterStopTemperature",
+    "enablePoolPool",
+    "statusPoolCirculationPumpControl",
+    "statusPoolExternalStop",
+    "setPoolReturnTempFromPoolToHeatExchanger",
+    "setPoolHysteresis",
+    "alarmHeatpumpSum",
     // its control: the wheel (thermia-caleon's), the degree minutes, the gears
     "setHeatingComfortWheelSetting",
     "valueHeatingSeasonIntegralValue",
@@ -85,6 +115,8 @@ static const char *const DEFAULT_REGISTERS[] = {
     "valueHeatpumpCompressorOperatingHoursLsb",
     "valueTapwaterOperatingHoursMsb",
     "valueTapwaterOperatingHoursLsb",
+    "valueHeatpumpExternalAdditionalHeaterOperatingHoursMsb",
+    "valueHeatpumpExternalAdditionalHeaterOperatingHoursLsb",
 };
 
 static struct {
@@ -98,6 +130,8 @@ static char g_values[REGISTERS_MAXIMUM][32]; // the latest: each register's valu
 static int g_register_count = 0;
 static char *g_header = NULL; // once the registers are checked, at the first connection
 static char g_day[16] = "", g_path[512] = "";
+static char g_alarms[4096] = "", g_alarm_classes[16] = ""; // the alarms on: a JSON array's items, and the classes' letters
+static bool g_alarms_ok = false;
 static volatile sig_atomic_t g_stop = 0;
 static struct mosquitto *g_mosq = NULL;
 
@@ -198,6 +232,53 @@ static void read_value(const char *name, char *out, size_t size, bool *ok) {
         snprintf(out, size, "%d", raw);
 }
 
+// a string into JSON (quoted), escaped
+static void json_string(char *out, size_t size, const char *text) {
+    size_t used = 0;
+    if (used + 1 < size)
+        out[used++] = '"';
+    for (const char *c = text; *c && used + 3 < size; c++) {
+        if (*c == '"' || *c == '\\')
+            out[used++] = '\\';
+        out[used++] = (*c >= 0 && *c < 0x20) ? ' ' : *c;
+    }
+    if (used + 1 < size)
+        out[used++] = '"';
+    out[used < size ? used : size - 1] = '\0';
+}
+
+// every alarm the model has, those on, as thermia-status reads them: the classes by letter (alarmHeatpumpClassA..), the rest by
+// description less a trailing " alarm"; false if a read failed
+static bool read_alarms(void) {
+    g_alarms[0] = '\0';
+    g_alarm_classes[0] = '\0';
+    for (int i = 0; i < thermia_register_count(); i++) {
+        const char *name = thermia_register_name(i);
+        if (name == NULL || strncmp(name, "alarm", 5) != 0 || strcmp(name, "alarmHeatpumpSum") == 0 || !thermia_register_supported(name))
+            continue;
+        bool on;
+        if (!thermia_modbus_read_register_bit(name, &on))
+            return false;
+        if (!on)
+            continue;
+        if (strncmp(name, "alarmHeatpumpClass", 18) == 0) {
+            const size_t length = strlen(g_alarm_classes);
+            if (length < sizeof(g_alarm_classes) - 1)
+                g_alarm_classes[length] = name[18], g_alarm_classes[length + 1] = '\0';
+            continue;
+        }
+        char description[256], quoted[300];
+        snprintf(description, sizeof(description), "%s", thermia_register_description(name));
+        const size_t length = strlen(description);
+        if (length > 6 && strcmp(description + length - 6, " alarm") == 0)
+            description[length - 6] = '\0';
+        json_string(quoted, sizeof(quoted), description);
+        const size_t used = strlen(g_alarms);
+        snprintf(g_alarms + used, sizeof(g_alarms) - used, "%s%s", used ? "," : "", quoted);
+    }
+    return true;
+}
+
 // each register into g_values; false if the Thermia can't be reached or the connection goes
 static bool sample(void) {
     if (!thermia_modbus_open(g_cfg.thermia_address, 502, g_cfg.thermia_model)) {
@@ -214,6 +295,7 @@ static bool sample(void) {
         read_value(g_registers[i], g_values[i], sizeof(g_values[i]), &ok);
         failures = ok ? 0 : failures + 1;
     }
+    g_alarms_ok = failures < FAILURES_MAXIMUM && read_alarms();
     thermia_modbus_close();
     return failures < FAILURES_MAXIMUM;
 }
@@ -233,8 +315,12 @@ static bool format_json(char *json, size_t size, time_t now) {
     size_t used = (size_t)snprintf(json, size, "{\"ts\":%lld", (long long)now);
     for (int i = 0; i < g_register_count && used < size; i++)
         used += (size_t)snprintf(json + used, size - used, ",\"%s\":%s", g_registers[i], g_values[i][0] != '\0' ? g_values[i] : "null");
-    if (used < size)
-        used += (size_t)snprintf(json + used, size - used, "}");
+    if (used < size) {
+        if (g_alarms_ok)
+            used += (size_t)snprintf(json + used, size - used, ",\"alarms\":[%s],\"alarmClasses\":\"%s\"}", g_alarms, g_alarm_classes);
+        else
+            used += (size_t)snprintf(json + used, size - used, ",\"alarms\":null,\"alarmClasses\":null}");
+    }
     return used < size;
 }
 
