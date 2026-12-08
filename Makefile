@@ -24,9 +24,10 @@ install-caleon: thermia-caleon
 	[ -f /etc/default/thermia-caleon ] || install -m 644 service/thermia-caleon.default /etc/default/thermia-caleon
 	systemctl daemon-reload
 
-# the Thermia's values every 30s, to MQTT (thermia/values: for the archiver) and a CSV a day (/var/log/thermia): libmodbus-dev, libmosquitto-dev
-thermia-log: thermia-log.c common_thermia.c common_thermia.h common_thermia_registers.h
-	$(CC) $(CFLAGS) -o thermia-log thermia-log.c common_thermia.c $(LDFLAGS) -lmosquitto
+# the Thermia's values every 30s, to MQTT (thermia/values: for the archiver and the house console) and a CSV a day (/var/log/thermia),
+# and its requests (thermia/request: the hot water, registers): libmodbus-dev, libmosquitto-dev, libcjson-dev
+thermia-log: thermia-log.c common_thermia.c common_thermia.h common_thermia_registers.h include/request_linux.h
+	$(CC) $(CFLAGS) -o thermia-log thermia-log.c common_thermia.c $(LDFLAGS) -lmosquitto -lcjson -lpthread -lm
 
 # then: systemctl enable --now thermia-log (settings: /etc/default/thermia-log, installed once, kept after)
 install-log: thermia-log

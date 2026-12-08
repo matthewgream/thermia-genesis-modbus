@@ -2,3 +2,7 @@
 Thermia modbus content extracted from protocol PDF as CSV and converted into library interface with CLI stub for testing.
 Intended to interact with Thermia Heatpump (e.g. Calibra Eco) as a component within an application using string based names.
 Note some other implementations on GitHub appear to be out of sync with the protocol PDF.
+
+thermia-log is also the Thermia's bridge for changes: requests on thermia/request (the huustool protocol, as the other bridges'),
+named (hot-water: off, economy, normal, comfort; hot-water-boost) and by register (modbus-read, modbus-write) - see the head of
+thermia-log.c.

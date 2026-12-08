@@ -13,3 +13,16 @@
 #TOPIC=thermia/values
 # register names (common_thermia_registers.txt), separated by spaces or commas: in place of the list in thermia-log.c
 #REGISTERS=
+# requests on <REQUEST_PREFIX>/request, answered on <REQUEST_PREFIX>/response: all, read (the writes refused) or none
+#REQUEST_PREFIX=thermia
+#REQUESTS=all
+# dry: each write logged, none made (to try the requests out)
+#WRITES=real
+# the hot water's levels, "start stop" (°C): off is tap water disabled; and a boost's, and how long one may run at most
+#HOT_WATER_ECONOMY=38 48
+#HOT_WATER_NORMAL=40 54
+#HOT_WATER_COMFORT=42 60
+#HOT_WATER_BOOST=55 62
+#HOT_WATER_BOOST_MINUTES=180
+# a boost running, kept over a restart
+#STATE_FILE=/var/lib/thermia-log/state
