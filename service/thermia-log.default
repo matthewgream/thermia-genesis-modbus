@@ -13,6 +13,8 @@
 #TOPIC=thermia/values
 # register names (common_thermia_registers.txt), separated by spaces or commas: in place of the list in thermia-log.c
 #REGISTERS=
+# alarm register names (alarm*), separated by spaces or commas: false ones, left out of "alarms" (and the classes, when they're alone)
+#ALARMS_IGNORE=
 # requests on <REQUEST_PREFIX>/request, answered on <REQUEST_PREFIX>/response: all, read (the writes refused) or none
 #REQUEST_PREFIX=thermia
 #REQUESTS=all

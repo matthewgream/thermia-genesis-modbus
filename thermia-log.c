@@ -11,7 +11,10 @@
 // Each line is published too, for the archiver and the house console: <TOPIC>, retained (a subscriber has the latest at once),
 // {"ts":<unix time>,"<register>":<value or null>,...,"alarms":["<description>",...],"alarmClasses":"C"}: with the alarms on (every
 // alarm register the model has, as thermia-status reads them: the classes by letter, the rest by description, less a trailing
-// " alarm"); null where they couldn't be read. The alarms are in the message only, not the CSV.
+// " alarm"); null where they couldn't be read. The alarms are in the message only, not the CSV. ALARMS_IGNORE: those named there
+// (false ones: a sensor that isn't fitted) are left out of "alarms" - in "alarmsIgnored" instead, while they're on - and, when
+// they're the only ones on, the classes too (they're on for them alone). The Thermia doesn't say which class an alarm is in, so
+// with another on as well the classes are as read.
 //
 // With them, the hot water as named here: "hotWaterLevel" (off, economy, normal, comfort - as the settings match a level - or custom, or
 // boost), "hotWaterBoost" (true while one runs), "hotWaterBoostUntil" (its time limit, unix time, or null).
@@ -33,6 +36,7 @@
 //   THERMIA_ADDRESS=192.168.0.106 THERMIA_MODEL=mega INTERVAL=30 DIRECTORY=/var/log/thermia (DIRECTORY=none: published only)
 //   BROKER=localhost BROKER_PORT=1883 TOPIC=thermia/values (BROKER=none: the files only)
 //   REGISTERS= (register names, separated by spaces or commas: in place of the list below)
+//   ALARMS_IGNORE= (alarm register names, alarm*, separated by spaces or commas: alarmHeatingTemperatureRoomSensor)
 //   REQUEST_PREFIX=thermia REQUESTS=all WRITES=real STATE_FILE=/var/lib/thermia-log/state
 //   HOT_WATER_ECONOMY="38 48" HOT_WATER_NORMAL="40 54" HOT_WATER_COMFORT="42 60" HOT_WATER_BOOST="55 62" HOT_WATER_BOOST_MINUTES=180
 // ------------------------------------------------------------------------------------------------------------------------
@@ -196,6 +200,10 @@ static int g_register_count = 0;
 static char *g_header = NULL; // once the registers are checked, at the first connection
 static char g_day[16] = "", g_path[512] = "";
 static char g_alarms[4096] = "", g_alarm_classes[16] = ""; // the alarms on: a JSON array's items, and the classes' letters
+static char g_alarms_ignored[1024] = "";                    // ... and those on that ALARMS_IGNORE names: a JSON array's items
+#define ALARMS_IGNORE_MAXIMUM 16
+static const char *g_alarms_ignore[ALARMS_IGNORE_MAXIMUM]; // ALARMS_IGNORE's register names
+static int g_alarms_ignore_count = 0;
 static bool g_alarms_ok = false;
 static volatile sig_atomic_t g_stop = 0;
 
@@ -250,6 +258,25 @@ static void configure(void) {
     if (g_cfg.boost_minutes < 10 || g_cfg.boost_minutes > 360) {
         fprintf(stderr, "HOT_WATER_BOOST_MINUTES: 10..360\n");
         exit(1);
+    }
+
+    const char *ignore = getenv("ALARMS_IGNORE");
+    if (ignore != NULL && *ignore != '\0') {
+        char *copy = strdup(ignore); // kept: the names point into it
+        for (char *name = strtok(copy, " ,\t\n"); name != NULL; name = strtok(NULL, " ,\t\n")) {
+            bool known = false;
+            for (int i = 0; i < thermia_register_count() && !known; i++)
+                known = strcmp(thermia_register_name(i), name) == 0;
+            if (!known || strncmp(name, "alarm", 5) != 0 || strcmp(name, "alarmHeatpumpSum") == 0 || strncmp(name, "alarmHeatpumpClass", 18) == 0) {
+                fprintf(stderr, "ALARMS_IGNORE: %s: not an alarm register (common_thermia_registers.txt: alarm*, not the sum or a class)\n", name);
+                exit(1);
+            }
+            if (g_alarms_ignore_count == ALARMS_IGNORE_MAXIMUM) {
+                fprintf(stderr, "ALARMS_IGNORE: %d at most\n", ALARMS_IGNORE_MAXIMUM);
+                exit(1);
+            }
+            g_alarms_ignore[g_alarms_ignore_count++] = name;
+        }
     }
 
     const char *list = getenv("REGISTERS");
@@ -333,11 +360,20 @@ static void json_string(char *out, size_t size, const char *text) {
     out[used < size ? used : size - 1] = '\0';
 }
 
+static bool alarm_ignored(const char *name) {
+    for (int i = 0; i < g_alarms_ignore_count; i++)
+        if (strcmp(g_alarms_ignore[i], name) == 0)
+            return true;
+    return false;
+}
+
 // every alarm the model has, those on, as thermia-status reads them: the classes by letter (alarmHeatpumpClassA..), the rest by
-// description less a trailing " alarm"; false if a read failed
+// description less a trailing " alarm" (ALARMS_IGNORE's apart; the classes left out if they're the only ones); false if a read failed
 static bool read_alarms(void) {
     g_alarms[0] = '\0';
     g_alarm_classes[0] = '\0';
+    g_alarms_ignored[0] = '\0';
+    int shown = 0, ignored = 0;
     for (int i = 0; i < thermia_register_count(); i++) {
         const char *name = thermia_register_name(i);
         if (name == NULL || strncmp(name, "alarm", 5) != 0 || strcmp(name, "alarmHeatpumpSum") == 0 || !thermia_register_supported(name))
@@ -359,9 +395,17 @@ static bool read_alarms(void) {
         if (length > 6 && strcmp(description + length - 6, " alarm") == 0)
             description[length - 6] = '\0';
         json_string(quoted, sizeof(quoted), description);
-        const size_t used = strlen(g_alarms);
-        snprintf(g_alarms + used, sizeof(g_alarms) - used, "%s%s", used ? "," : "", quoted);
+        const bool ignore = alarm_ignored(name);
+        char *into = ignore ? g_alarms_ignored : g_alarms;
+        const size_t into_size = ignore ? sizeof(g_alarms_ignored) : sizeof(g_alarms), used = strlen(into);
+        snprintf(into + used, into_size - used, "%s%s", used ? "," : "", quoted);
+        if (ignore)
+            ignored++;
+        else
+            shown++;
     }
+    if (ignored > 0 && shown == 0)
+        g_alarm_classes[0] = '\0';
     return true;
 }
 
@@ -717,9 +761,21 @@ static bool format_json(char *json, size_t size, time_t now) {
     }
     if (used < size) {
         if (g_alarms_ok)
-            used += (size_t)snprintf(json + used, size - used, ",\"alarms\":[%s],\"alarmClasses\":\"%s\"}", g_alarms, g_alarm_classes);
+            used += (size_t)snprintf(json + used, size - used, ",\"alarms\":[%s]", g_alarms);
         else
-            used += (size_t)snprintf(json + used, size - used, ",\"alarms\":null,\"alarmClasses\":null}");
+            used += (size_t)snprintf(json + used, size - used, ",\"alarms\":null");
+        if (used < size && g_alarms_ignore_count > 0) {
+            if (g_alarms_ok)
+                used += (size_t)snprintf(json + used, size - used, ",\"alarmsIgnored\":[%s]", g_alarms_ignored);
+            else
+                used += (size_t)snprintf(json + used, size - used, ",\"alarmsIgnored\":null");
+        }
+        if (used < size) {
+            if (g_alarms_ok)
+                used += (size_t)snprintf(json + used, size - used, ",\"alarmClasses\":\"%s\"}", g_alarm_classes);
+            else
+                used += (size_t)snprintf(json + used, size - used, ",\"alarmClasses\":null}");
+        }
     }
     return used < size;
 }
@@ -864,6 +920,8 @@ int main(void) {
     log_line("thermia-log: the Thermia %s (%s), %d registers every %ds, to %s%s and %s", g_cfg.thermia_address,
              g_cfg.thermia_model == MODEL_INVERTER ? "inverter" : "mega", g_register_count, g_cfg.interval, files ? g_cfg.directory : "no files",
              files ? "/thermia-YYYYMMDD.csv" : "", strcmp(g_cfg.broker, "none") == 0 ? "no broker" : g_cfg.topic);
+    for (int i = 0; i < g_alarms_ignore_count; i++)
+        log_line("alarm ignored: %s (%s)", g_alarms_ignore[i], thermia_register_description(g_alarms_ignore[i]));
     boost_load();
     if (strcmp(g_cfg.broker, "none") != 0)
         request_begin("thermia-log", g_cfg.request_prefix, REQUEST_OPS, (int)(sizeof(REQUEST_OPS) / sizeof(REQUEST_OPS[0])), g_cfg.requests, false);
