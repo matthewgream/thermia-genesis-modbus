@@ -1,5 +1,6 @@
 // ------------------------------------------------------------------------------------------------------------------------
-// thermia-log: the Thermia's values, a CSV line every INTERVAL - to look back at what the heat pump did: what it ran (heating, hot water,
+// thermia-mqtt: the Thermia's bridge to MQTT - its values every INTERVAL (and its requests: see below), and a CSV line of them, to look
+// back at what the heat pump did: what it ran (heating, hot water,
 // the pool), how hard (the compressor's gear and speed), what it fed out and got back (the condenser out and in), what it took from the
 // ground (the brine in and out), against the outdoor temperature. Modbus TCP, a connection for each line (and each request), alongside
 // anything else talking to it (thermia-caleon).
@@ -32,12 +33,12 @@
 //   and refresh (a line now), ping, describe. Each write is logged, and the line read and published at once after it.
 // REQUESTS=all (read: the writes refused; none: no requests); WRITES=dry logs each write, and makes none (to try requests out).
 //
-// Settings by environment (systemd: /etc/default/thermia-log), the defaults:
+// Settings by environment (systemd: /etc/default/thermia-mqtt), the defaults:
 //   THERMIA_ADDRESS=192.168.0.106 THERMIA_MODEL=mega INTERVAL=30 DIRECTORY=/var/log/thermia (DIRECTORY=none: published only)
 //   BROKER=localhost BROKER_PORT=1883 TOPIC=thermia/values (BROKER=none: the files only)
 //   REGISTERS= (register names, separated by spaces or commas: in place of the list below)
 //   ALARMS_IGNORE= (alarm register names, alarm*, separated by spaces or commas: alarmHeatingTemperatureRoomSensor)
-//   REQUEST_PREFIX=thermia REQUESTS=all WRITES=real STATE_FILE=/var/lib/thermia-log/state
+//   REQUEST_PREFIX=thermia REQUESTS=all WRITES=real STATE_FILE=/var/lib/thermia-mqtt/state
 //   HOT_WATER_ECONOMY="38 48" HOT_WATER_NORMAL="40 54" HOT_WATER_COMFORT="42 60" HOT_WATER_BOOST="55 62" HOT_WATER_BOOST_MINUTES=180
 // ------------------------------------------------------------------------------------------------------------------------
 
@@ -238,7 +239,7 @@ static void configure(void) {
     if (g_cfg.interval < 5)
         g_cfg.interval = 5;
     g_cfg.request_prefix = env_string("REQUEST_PREFIX", "thermia");
-    g_cfg.state_file = env_string("STATE_FILE", "/var/lib/thermia-log/state");
+    g_cfg.state_file = env_string("STATE_FILE", "/var/lib/thermia-mqtt/state");
     g_cfg.dry = strcmp(env_string("WRITES", "real"), "dry") == 0;
     if (!request_policy_parse(env_string("REQUESTS", "all"), &g_cfg.requests)) {
         fprintf(stderr, "REQUESTS: all, read or none\n");
@@ -917,14 +918,14 @@ int main(void) {
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGHUP, &sa, NULL);
 
-    log_line("thermia-log: the Thermia %s (%s), %d registers every %ds, to %s%s and %s", g_cfg.thermia_address,
+    log_line("thermia-mqtt: the Thermia %s (%s), %d registers every %ds, to %s%s and %s", g_cfg.thermia_address,
              g_cfg.thermia_model == MODEL_INVERTER ? "inverter" : "mega", g_register_count, g_cfg.interval, files ? g_cfg.directory : "no files",
              files ? "/thermia-YYYYMMDD.csv" : "", strcmp(g_cfg.broker, "none") == 0 ? "no broker" : g_cfg.topic);
     for (int i = 0; i < g_alarms_ignore_count; i++)
         log_line("alarm ignored: %s (%s)", g_alarms_ignore[i], thermia_register_description(g_alarms_ignore[i]));
     boost_load();
     if (strcmp(g_cfg.broker, "none") != 0)
-        request_begin("thermia-log", g_cfg.request_prefix, REQUEST_OPS, (int)(sizeof(REQUEST_OPS) / sizeof(REQUEST_OPS[0])), g_cfg.requests, false);
+        request_begin("thermia-mqtt", g_cfg.request_prefix, REQUEST_OPS, (int)(sizeof(REQUEST_OPS) / sizeof(REQUEST_OPS[0])), g_cfg.requests, false);
     log_line("hot water: economy %.0f-%.0f, normal %.0f-%.0f, comfort %.0f-%.0f, boost %.0f-%.0f (%d min at most)%s", g_levels[1].start, g_levels[1].stop, g_levels[2].start,
              g_levels[2].stop, g_levels[3].start, g_levels[3].stop, g_boost_to.start, g_boost_to.stop, g_cfg.boost_minutes, g_cfg.dry ? "; WRITES=dry: none made" : "");
     mqtt_start();

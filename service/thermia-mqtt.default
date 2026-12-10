@@ -1,5 +1,5 @@
-# thermia-log: the Thermia's values, a CSV file a day and to MQTT - see the head of thermia-log.c
-# The values here are the defaults; uncomment to change. Then: systemctl restart thermia-log
+# thermia-mqtt: the Thermia's values to MQTT, and a CSV file a day - see the head of thermia-mqtt.c
+# The values here are the defaults; uncomment to change. Then: systemctl restart thermia-mqtt
 
 #THERMIA_ADDRESS=192.168.0.106
 #THERMIA_MODEL=mega
@@ -11,7 +11,7 @@
 #BROKER=localhost
 #BROKER_PORT=1883
 #TOPIC=thermia/values
-# register names (common_thermia_registers.txt), separated by spaces or commas: in place of the list in thermia-log.c
+# register names (common_thermia_registers.txt), separated by spaces or commas: in place of the list in thermia-mqtt.c
 #REGISTERS=
 # alarm register names (alarm*), separated by spaces or commas: false ones, left out of "alarms" (and the classes, when they're alone)
 #ALARMS_IGNORE=
@@ -27,4 +27,4 @@
 #HOT_WATER_BOOST=55 62
 #HOT_WATER_BOOST_MINUTES=180
 # a boost running, kept over a restart
-#STATE_FILE=/var/lib/thermia-log/state
+#STATE_FILE=/var/lib/thermia-mqtt/state

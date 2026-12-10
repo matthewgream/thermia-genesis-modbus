@@ -5,7 +5,7 @@ LDFLAGS = -lmodbus
 THERMIA_ADDRESS=192.168.0.106
 THERMIA_TYPE=mega
 
-all: thermia thermia-status thermia-caleon thermia-log
+all: thermia thermia-status thermia-caleon thermia-mqtt
 
 thermia: common_thermia.c common_thermia.h common_thermia_registers.h
 	$(CC) $(CFLAGS) -DTEST -o thermia common_thermia.c $(LDFLAGS)
@@ -24,16 +24,16 @@ install-caleon: thermia-caleon
 	[ -f /etc/default/thermia-caleon ] || install -m 644 service/thermia-caleon.default /etc/default/thermia-caleon
 	systemctl daemon-reload
 
-# the Thermia's values every 30s, to MQTT (thermia/values: for the archiver and the house console) and a CSV a day (/var/log/thermia),
+# the Thermia's bridge to MQTT: its values every 30s (thermia/values: for the archiver and the house console) and a CSV a day (/var/log/thermia),
 # and its requests (thermia/request: the hot water, registers): libmodbus-dev, libmosquitto-dev, libcjson-dev
-thermia-log: thermia-log.c common_thermia.c common_thermia.h common_thermia_registers.h include/request_linux.h
-	$(CC) $(CFLAGS) -o thermia-log thermia-log.c common_thermia.c $(LDFLAGS) -lmosquitto -lcjson -lpthread -lm
+thermia-mqtt: thermia-mqtt.c common_thermia.c common_thermia.h common_thermia_registers.h include/request_linux.h
+	$(CC) $(CFLAGS) -o thermia-mqtt thermia-mqtt.c common_thermia.c $(LDFLAGS) -lmosquitto -lcjson -lpthread -lm
 
-# then: systemctl enable --now thermia-log (settings: /etc/default/thermia-log, installed once, kept after)
-install-log: thermia-log
-	install -m 755 thermia-log /usr/local/bin/
-	install -m 644 service/thermia-log.service /etc/systemd/system/
-	[ -f /etc/default/thermia-log ] || install -m 644 service/thermia-log.default /etc/default/thermia-log
+# then: systemctl enable --now thermia-mqtt (settings: /etc/default/thermia-mqtt, installed once, kept after)
+install-mqtt: thermia-mqtt
+	install -m 755 thermia-mqtt /usr/local/bin/
+	install -m 644 service/thermia-mqtt.service /etc/systemd/system/
+	[ -f /etc/default/thermia-mqtt ] || install -m 644 service/thermia-mqtt.default /etc/default/thermia-mqtt
 	systemctl daemon-reload
 
 test: thermia
